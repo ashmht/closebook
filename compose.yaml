@@ -1,0 +1,14 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: closebook
+      POSTGRES_USER: closebook
+      POSTGRES_PASSWORD: localdemo
+    ports:
+      - "127.0.0.1:55432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U closebook -d closebook"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
