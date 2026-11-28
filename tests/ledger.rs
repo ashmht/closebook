@@ -1,4 +1,4 @@
-use closebook::{Ack, Command, Error, Item, Ledger, Month, Principal, Request, Role};
+use closebook::{Ack, Command, Error, Ledger, Month, Principal, Request, Role};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
