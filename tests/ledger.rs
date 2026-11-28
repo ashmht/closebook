@@ -8,7 +8,8 @@ impl TestBook {
     async fn new() -> Self {
         let pool = PgPool::connect(&std::env::var("DATABASE_URL").expect("set DATABASE_URL to a disposable PostgreSQL database")).await.unwrap();
         let ledger = Ledger::new(pool.clone());
-        ledger.install().await.unwrap();
+        static INSTALLED: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+        INSTALLED.get_or_init(|| async { ledger.install().await.unwrap() }).await;
         let name: String = sqlx::query_scalar("SELECT gen_random_uuid()::text").fetch_one(&pool).await.unwrap();
         ledger.create_book(&name, june()).await.unwrap();
         Self { ledger, pool, name }
