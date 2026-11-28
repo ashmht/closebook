@@ -1,5 +1,8 @@
 name: Verify closebook
 on: [push, pull_request, workflow_dispatch]
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -22,10 +25,20 @@ jobs:
       - run: cargo generate-lockfile
         if: hashFiles('Cargo.lock') == ''
       - run: cargo fmt --all
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: closebook-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            closebook-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked --all-targets
       - run: cargo run --locked -- demo
       - run: python3 tests/api.py
+      - run: python3 tests/load.py
       - name: Collect reproducible source snapshot
         if: always()
         run: tar -czf /tmp/closebook-source.tar.gz Cargo.toml Cargo.lock src tests
