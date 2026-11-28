@@ -62,7 +62,9 @@ impl Ledger {
         }
 
         let seq = head.checked_add(1).ok_or(Error::Conflict("sequence exhausted"))?;
-        sqlx::query("INSERT INTO events(book,seq,actor,request_id,body,rule_version) VALUES ($1,$2,$3,$4,$5,1)")
+        sqlx::query("INSERT INTO events(book,seq,actor,request_id,body,rule_version,recorded_at)
+                     VALUES ($1,$2,$3,$4,$5,1,GREATEST(clock_timestamp(),
+                         (SELECT recorded_at FROM events WHERE book=$1 AND seq=($2::bigint - 1))))")
             .bind(book).bind(seq).bind(&actor.id).bind(&request.id).bind(body).execute(&mut *tx).await?;
         let open_month = Month::try_from(open)?;
         let next_month = match &request.command {

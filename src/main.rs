@@ -51,10 +51,17 @@ async fn command(State(api): State<Api>, headers: HeaderMap, Json(input): Json<R
     Ok(Json(api.ledger.execute(api.principal(&headers)?, &input).await?))
 }
 #[derive(Deserialize)]
-struct Cut { through: Option<i64> }
+#[serde(deny_unknown_fields)]
+struct Cut { through: Option<i64>, recorded_by: Option<chrono::DateTime<chrono::Utc>> }
 async fn report(State(api): State<Api>, headers: HeaderMap, Path(month): Path<String>, Query(cut): Query<Cut>)
     -> Result<Json<closebook::Report>, ApiError> {
-    Ok(Json(api.ledger.report(api.principal(&headers)?, Month::try_from(month)?, cut.through).await?))
+    let actor = api.principal(&headers)?;
+    let through = match (cut.through,cut.recorded_by) {
+        (Some(_),Some(_)) => return Err(ApiError(Error::Invalid("choose through or recorded_by"))),
+        (None,Some(time)) => Some(api.ledger.sequence_recorded_by(actor,time).await?),
+        (sequence,None) => sequence,
+    };
+    Ok(Json(api.ledger.report(actor, Month::try_from(month)?, through).await?))
 }
 async fn event(State(api): State<Api>, headers: HeaderMap, Path(seq): Path<i64>) -> Result<Json<Value>, ApiError> {
     Ok(Json(api.ledger.event(api.principal(&headers)?, seq).await?))

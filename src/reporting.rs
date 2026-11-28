@@ -98,6 +98,13 @@ impl Ledger {
 }
 
 impl Ledger {
+    /// Resolve an inclusive database recording-time cutoff to a stable book prefix.
+    pub async fn sequence_recorded_by(&self, actor: &Principal, time: DateTime<Utc>) -> Result<i64, Error> {
+        actor.require(Role::Reader)?;
+        Ok(sqlx::query_scalar("SELECT COALESCE(max(seq),0) FROM events WHERE book=$1 AND recorded_at<=$2")
+            .bind(&actor.book).bind(time).fetch_one(&self.pool).await?)
+    }
+
     /// A pull consumer checkpoints (book, seq) after its own sink commits.
     pub async fn changes(&self, actor: &Principal, after: i64, limit: i64) -> Result<Vec<serde_json::Value>, Error> {
         actor.require(Role::Reader)?;
