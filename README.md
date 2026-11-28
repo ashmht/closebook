@@ -1,8 +1,22 @@
 # Closebook
 
-Closebook helps a controller close vendor expenses with the source records that justify the balance. It accepts service receipts and an independently produced manifest, compares them reference by reference, and locks the month when they agree. When an invoice arrives later, a second person approves the difference in the open period. Both the original close and the updated cost remain queryable.
+Closebook is a Rust and PostgreSQL subledger for closing vendor expenses. A controller needs to answer two questions. Did every expected service make it into the month's books? If a final invoice arrives next month, can we explain both the signed-off balance and the cost we know today?
 
-## Run the example
+A balanced journal alone cannot answer the first question. If receiving omits a $600 support receipt, both its debit and credit are missing and the journal still balances. Even matching totals can hide one service substituted for another.
+
+## Architecture
+
+1. **Capture the evidence.** Receiving submits an estimate identified by vendor and service reference. Purchasing separately supplies a manifest of expected references and amounts. At close, a full comparison identifies missing receipts, unexpected receipts and amount mismatches. A discrepancy blocks sign-off and tells the controller which record to investigate.
+2. **Commit the accounting decision.** Each accepted command locks one book's head row. The command, its sequence, any transfers and the updated book head commit in one PostgreSQL transaction. Closing takes the same lock as posting. A receipt racing the close is either included in the check or reaches a closed month and is rejected. An identical retry by the same principal returns the original sequence.
+3. **Preserve both views of the month.** Each transfer records its booked month and links to the receipt that identifies the service month. The close sequence identifies the exact history the controller signed off. When payables submits a final invoice, a different principal approves it and the engine books the difference in the open period. The same transfers explain both the booked expense and the latest cost of that month's services. [Command handling](src/lib.rs) · [Close comparison and reports](src/reporting.rs)
+
+| Design choice | What it buys | What it costs |
+| --- | --- | --- |
+| Compare independent evidence by reference | Catches substitutions that a count or dollar-total check would miss. | Purchasing must supply a complete manifest. A service omitted by both sources remains invisible. |
+| Serialize commands per book | Posting and closing agree on one exact cutoff. Other books can advance independently. | A busy book has one writer at a time. Splitting it would require a way to establish one close cutoff across the pieces. |
+| Append corrections and retain both months | Finance can reproduce a previously issued report and trace a later variance to its approval. | A downstream report must distinguish booked expense from service cost and retain its cutoff sequence. Historical posting rules must remain available for replay. |
+
+## Follow one invoice across the close
 
 Requires stable Rust, Docker Compose and a local port 55432.
 
@@ -21,11 +35,11 @@ The demo creates an isolated book each run. A carrier estimated a delivery at $2
 | What do June services cost using the newest approved evidence? | $3,036, including the $600 support accrual |
 | Which entry moved the number? | The July approval links to the carrier invoice, original receipt, rule version and both actors. |
 
-## Why this product
+A corrected manifest supersedes a specific prior manifest sequence. A producer can revise an erroneous estimate with a compensating transfer in the open month. Setting an estimate to zero cancels that receipt.
 
-A balanced journal can omit an entire shipment. Two files can also have matching counts and totals while referring to different services. Closebook compares the exact vendor, reference and amount in an independent control file. The caller gets missing, unexpected and mismatched items in the rejection. A corrected file supersedes a specific manifest sequence. A producer can revise an erroneous estimate with a compensating transfer in the open month. Setting an estimate to zero cancels that receipt.
+### Accounting scope
 
-One operational boundary keeps the rules legible. A book represents one accounting entity in USD, with one final invoice per service reference. The reference can identify a shipment, software contract or service milestone. An accrued service can stay open across periods until an invoice arrives. An invoice presented for approval must reference an active receipt. An unmatched invoice can be retried after its receipt arrives. Separate subledger workflows would be needed for partial invoices, credit notes, currencies and formal restatements. The example company books approved differences in the current open month; a deployment would need its controller's materiality and restatement policy.
+A book represents one accounting entity in USD, with one final invoice per service reference. The reference can identify a shipment, software contract or service milestone. An accrued service can stay open across periods until an invoice arrives. An invoice presented for approval must reference an active receipt. An unmatched invoice can be retried after its receipt arrives. Separate subledger workflows would be needed for partial invoices, credit notes, currencies and formal restatements. The example company books approved differences in the current open month. A deployment would need its controller's materiality and restatement policy.
 
 ## Run the HTTP service
 
@@ -61,8 +75,8 @@ Each server-configured bearer key binds a principal to a book and roles. A reque
 - **Audit and replay.** History tables reject update, delete and truncate through ordinary SQL. The database owner remains trusted. The reader can export accepted commands and balanced transfers. Replaying accepted v1 inputs under the same rules reconstructs postings in a new book. Future revisions must retain dispatch for historical rule versions. A consumer exporting to an ERP must use a stable sink-side key such as (book, sequence, line) and reconcile acknowledgments.
 - **Completeness.** The manifest must come from an independently controlled source with full period coverage. A missing file blocks close, an explicit empty file permits a truly empty period, and a receipt producer cannot attest to their own period. The ledger cannot discover a transaction absent from both sources. A known invoice awaiting approval also blocks close.
 
-The PostgreSQL tests exercise concurrent deliveries, restart and replay, simultaneous approvals, close/post races, corrections, direct mutation attempts, book isolation, self-approval, equal-total substitutions and both signs of invoice variance. The HTTP test also leaves a committed response unread, kills the service, restarts it, and retries the request. The original sequence and one financial effect survive.
+The PostgreSQL tests exercise concurrent deliveries, restart and replay, simultaneous approvals, close/post races, corrections, direct mutation attempts, book isolation, self-approval, equal-total substitutions and both signs of invoice variance. The HTTP test also leaves a committed response unread, kills the service, restarts it, and retries the request. The original sequence and one financial effect survive. [Ledger tests](tests/ledger.rs) · [HTTP recovery test](tests/api.py)
 
 ## Measure contention
 
-With the same DATABASE_URL, run `cargo build --locked && python3 tests/load.py`. The driver sends 960 HTTP commands from 16 clients, including 192 duplicates. It runs once against one book and again against eight independent books, checks every ending balance and counts accepted postings. It prints requests per second and latency percentiles. Results include HTTP, database round trips and the Python client on the same host; use them to compare these two shapes on the same machine.
+With the same DATABASE_URL, run `cargo build --locked && python3 tests/load.py`. The driver sends 960 HTTP commands from 16 clients, including 192 duplicates. It runs once against one book and again against eight independent books, checks every ending balance and counts accepted postings. It prints requests per second and latency percentiles. Results include HTTP, database round trips and the Python client on the same host. Compare the two runs on the same machine.
